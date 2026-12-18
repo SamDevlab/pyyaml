@@ -1,0 +1,44 @@
+name: Lab PyYAML #634 Linux + libyaml validation
+on:
+  push:
+    branches: [lab/pyyaml-634-ci]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  linux-and-c-parser:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install libyaml-dev, Cython, pytest and build C extension
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libyaml-dev
+          python -m pip install --upgrade pip cython setuptools wheel pytest
+          PYYAML_FORCE_LIBYAML=1 pip install --no-build-isolation --no-deps -e .
+      - name: Compare Pure-Python SafeLoader vs C CSafeLoader on #634 inputs
+        run: |
+          python - <<'PY'
+          import yaml
+          print("HAS C LOADER:", hasattr(yaml, "CSafeLoader"))
+          for loader_name, loader in [("SafeLoader", yaml.SafeLoader), ("CSafeLoader", yaml.CSafeLoader)]:
+              for raw in [r'"\U00110000"', r'"\U55555555"', r'"\U88088800"', r'"\U0010FFFF"']:
+                  try:
+                      val = yaml.load(raw, Loader=loader)
+                      print(f"{loader_name} {raw} -> OK {val!r}")
+                  except Exception as e:
+                      print(f"{loader_name} {raw} -> {type(e).__module__}.{type(e).__name__}: {e}")
+          PY
+      - name: Run full PyYAML pytest + legacy suite on Linux (no CRLF)
+        run: |
+          python -m pytest tests -q
+          PYTHONPATH=lib:tests/legacy_tests python tests/legacy_tests/test_all.py
